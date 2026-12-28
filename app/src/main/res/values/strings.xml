@@ -1,0 +1,23 @@
+<resources>
+    <string name="app_name">Chitti</string>
+    <string name="nav_chitti">Chitti</string>
+    <string name="nav_chat">Chat</string>
+    <string name="nav_memory">Memory</string>
+    <string name="nav_studio">Studio</string>
+    <string name="mic_tap_to_talk">Tap to talk</string>
+    <string name="mic_listening">Listening…</string>
+    <string name="mic_thinking">Thinking…</string>
+    <string name="mic_speaking">Speaking…</string>
+    <string name="msg_placeholder">Message Chitti in Telugu or English…</string>
+    <string name="send_cd">Send message</string>
+    <string name="mic_cd">Voice input</string>
+    <string name="stop_cd">Stop speaking</string>
+    <string name="face_cd">Chitti animated robot face</string>
+    <string name="perm_mic_title">Microphone Permission</string>
+    <string name="perm_mic_desc">Allow microphone access so you can talk to Chitti in Telugu or English.</string>
+    <string name="error_empty_response">Chitti returned an empty reply. Please try again.</string>
+    <string name="error_timeout">Chitti took too long to reply. Check your internet and try again.</string>
+    <string name="credit_title">Original Chitti Project</string>
+    <string name="credit_author">Created by Chaitanya Eshwar Prasad (MIT License)</string>
+    <string name="credit_repo">github.com/chaitanyaeshwarprasad/Chitti</string>
+</resources>

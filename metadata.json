@@ -1,0 +1,6 @@
+{
+  "name": "Chitti",
+  "description": "Animated Telugu-English AI voice companion with 7 regional dialects, 4 personalities, expressive robot face, live weather, reminders, and local memory.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
