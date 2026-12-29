@@ -13,6 +13,8 @@ data class ChittiSettings(
     val avoidWords: String = "",
     val city: String = "Hyderabad",
     val autoSpeak: Boolean = true,
+    val useCloudVoice: Boolean = true,
+    val useDirectMic: Boolean = true,
     val speechLangTag: String = "te-IN",
     val voiceRate: Float = 1.0f,
     val voicePitch: Float = 1.08f,
@@ -33,6 +35,8 @@ class ChittiSettingsStore(context: Context) {
         avoidWords = prefs.getString("avoid_words", "") ?: "",
         city = prefs.getString("city", "Hyderabad") ?: "Hyderabad",
         autoSpeak = prefs.getBoolean("auto_speak", true),
+        useCloudVoice = prefs.getBoolean("use_cloud_voice", true),
+        useDirectMic = prefs.getBoolean("use_direct_mic", true),
         speechLangTag = prefs.getString("speech_lang", "te-IN") ?: "te-IN",
         voiceRate = prefs.getFloat("voice_rate", 1.0f),
         voicePitch = prefs.getFloat("voice_pitch", 1.08f),
@@ -49,6 +53,8 @@ class ChittiSettingsStore(context: Context) {
             .putString("avoid_words", next.avoidWords)
             .putString("city", next.city)
             .putBoolean("auto_speak", next.autoSpeak)
+            .putBoolean("use_cloud_voice", next.useCloudVoice)
+            .putBoolean("use_direct_mic", next.useDirectMic)
             .putString("speech_lang", next.speechLangTag)
             .putFloat("voice_rate", next.voiceRate)
             .putFloat("voice_pitch", next.voicePitch)

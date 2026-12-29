@@ -81,6 +81,7 @@ import com.example.ui.theme.NotoSansTeluguFontFamily
 fun CompanionScreen(
     mood: ChittiMood,
     activity: ChittiActivity,
+    isSynthesizing: Boolean,
     rmsLevel: Float,
     teluguLine: String,
     englishSubtitle: String,
@@ -285,16 +286,20 @@ fun CompanionScreen(
         }
 
         // Live activity status badge
-        val statusLabel = when (activity) {
-            ChittiActivity.LISTENING -> if (partialTranscript.isNotBlank()) "“$partialTranscript”" else "Listening in ${settings.speechLangTag}…"
-            ChittiActivity.THINKING -> "Thinking…"
-            ChittiActivity.SPEAKING -> "Speaking…"
-            ChittiActivity.IDLE -> "Tap Chitti’s face to poke • Tap mic to talk"
+        val statusLabel = when {
+            activity == ChittiActivity.LISTENING ->
+                if (partialTranscript.isNotBlank()) partialTranscript
+                else if (settings.useDirectMic) "Listening… tap Stop to send"
+                else "Listening in ${settings.speechLangTag}…"
+            activity == ChittiActivity.THINKING -> "Thinking…"
+            isSynthesizing -> "Preparing Chitti’s voice…"
+            activity == ChittiActivity.SPEAKING -> "Speaking…"
+            else -> "Tap Chitti’s face to poke • Tap mic to talk"
         }
         Text(
             text = statusLabel,
             style = MaterialTheme.typography.labelMedium,
-            color = if (activity != ChittiActivity.IDLE) mood.glowColor
+            color = if (activity != ChittiActivity.IDLE || isSynthesizing) mood.glowColor
             else MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
             maxLines = 2,
@@ -391,7 +396,7 @@ fun CompanionScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            if (activity == ChittiActivity.SPEAKING) {
+            if (activity == ChittiActivity.SPEAKING || isSynthesizing) {
                 Surface(
                     onClick = onStopSpeaking,
                     shape = CircleShape,

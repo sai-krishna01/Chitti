@@ -34,13 +34,14 @@ data class ParsedChittiReply(
     val mood: ChittiMood,
     val teluguText: String,
     val englishSubtitle: String,
+    val heardTranscript: String = "",
     val facts: List<String>,
     val reminders: List<ParsedReminderCommand>
 )
 
 object ChittiReplyParser {
     private val MOOD_TAG_REGEX = Regex("^\\s*\\[([^\\]]+)]\\s*")
-    private val COMMAND_REGEX = Regex("^\\s*#\\s*(REMIND|FACT)\\b\\s*(.*)$", RegexOption.IGNORE_CASE)
+    private val COMMAND_REGEX = Regex("^\\s*#\\s*(REMIND|FACT|HEARD)\\b\\s*(.*)$", RegexOption.IGNORE_CASE)
     private val NUM_REGEX = Regex("[^\\d.]")
 
     fun parse(rawText: String, isFinal: Boolean = true): ParsedChittiReply {
@@ -49,6 +50,7 @@ object ChittiReplyParser {
         val englishLines = mutableListOf<String>()
         val facts = mutableListOf<String>()
         val reminders = mutableListOf<ParsedReminderCommand>()
+        var heardTranscript = ""
         var mood: ChittiMood = ChittiMood.HAPPY
         var moodDetected = false
 
@@ -58,9 +60,11 @@ object ChittiReplyParser {
 
             val cmdMatch = COMMAND_REGEX.matchEntire(trimmed)
             if (cmdMatch != null) {
-                if (isFinal) {
-                    val kind = cmdMatch.groupValues[1].uppercase(Locale.US)
-                    val rest = cmdMatch.groupValues[2].trim()
+                val kind = cmdMatch.groupValues[1].uppercase(Locale.US)
+                val rest = cmdMatch.groupValues[2].trim()
+                if (kind == "HEARD" && rest.isNotBlank()) {
+                    heardTranscript = rest
+                } else if (isFinal) {
                     if (kind == "FACT" && rest.isNotBlank()) {
                         facts.add(rest)
                     } else if (kind == "REMIND" && rest.isNotBlank()) {
@@ -104,6 +108,7 @@ object ChittiReplyParser {
             mood = mood,
             teluguText = teluguLines.joinToString("\n").ifBlank { rawText.trim() },
             englishSubtitle = englishLines.joinToString(" "),
+            heardTranscript = heardTranscript,
             facts = facts,
             reminders = reminders
         )
@@ -176,6 +181,41 @@ class ChittiAiService {
         return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
     }
 
+    private fun buildHistoryContent(recentHistory: List<ChatMessageEntity>): List<Content> =
+        recentHistory
+            .takeLast(MAX_HISTORY_MESSAGES)
+            .map { msg ->
+                if (msg.isUser) {
+                    content("user") { text(msg.teluguText) }
+                } else {
+                    val formatted = buildString {
+                        append("[").append(msg.moodKey).append("] ")
+                        append(msg.teluguText)
+                        if (msg.englishSubtitle.isNotBlank()) {
+                            append(" | ").append(msg.englishSubtitle)
+                        }
+                    }
+                    content("model") { text(formatted) }
+                }
+            }
+
+    private fun buildContextHeader(settings: ChittiSettings, weatherContext: String?): String {
+        val now = Calendar.getInstance()
+        val timeFmt = SimpleDateFormat("EEEE, h:mm a", Locale.US).format(Date())
+        val hour = now.get(Calendar.HOUR_OF_DAY)
+        val nightHint = if (hour >= 23 || hour < 6) " (late night, be slightly cozy/sleepy if fitting)" else ""
+
+        return buildString {
+            append("[Context: ").append(timeFmt).append(nightHint)
+            append("; personality=").append(settings.personalityId)
+            append("; dialect=").append(settings.dialectId)
+            if (!weatherContext.isNullOrBlank()) {
+                append("; live weather=").append(weatherContext)
+            }
+            append("]\n")
+        }
+    }
+
     suspend fun streamReply(
         userMessage: String,
         recentHistory: List<ChatMessageEntity>,
@@ -195,44 +235,68 @@ class ChittiAiService {
 
         val primary = createModel(PRIMARY_MODEL, ThinkingLevel.LOW, systemPrompt)
         val fallback = createModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, systemPrompt)
-
-        val chatHistory: List<Content> = recentHistory
-            .takeLast(MAX_HISTORY_MESSAGES)
-            .map { msg ->
-                if (msg.isUser) {
-                    content("user") { text(msg.teluguText) }
-                } else {
-                    val formatted = buildString {
-                        append("[").append(msg.moodKey).append("] ")
-                        append(msg.teluguText)
-                        if (msg.englishSubtitle.isNotBlank()) {
-                            append(" | ").append(msg.englishSubtitle)
-                        }
-                    }
-                    content("model") { text(formatted) }
-                }
-            }
-
-        val now = Calendar.getInstance()
-        val timeFmt = SimpleDateFormat("EEEE, h:mm a", Locale.US).format(Date())
-        val hour = now.get(Calendar.HOUR_OF_DAY)
-        val nightHint = if (hour >= 23 || hour < 6) " (late night, be slightly cozy/sleepy if fitting)" else ""
-
-        val contextualPrompt = buildString {
-            append("[Context: ").append(timeFmt).append(nightHint)
-            append("; personality=").append(settings.personalityId)
-            append("; dialect=").append(settings.dialectId)
-            if (!weatherContext.isNullOrBlank()) {
-                append("; live weather=").append(weatherContext)
-            }
-            append("]\n")
-            append(userMessage)
-        }
+        val chatHistory = buildHistoryContent(recentHistory)
+        val contextualPrompt = buildContextHeader(settings, weatherContext) + userMessage
 
         val rawResult = runWithFallback(primary, fallback) { model ->
             val chat = model.startChat(history = chatHistory)
             val buffer = StringBuilder()
             chat.sendMessageStream(contextualPrompt).collect { chunk ->
+                val delta = chunk.text
+                if (!delta.isNullOrEmpty()) {
+                    buffer.append(delta)
+                    onPartialUpdate(ChittiReplyParser.parse(buffer.toString(), isFinal = false))
+                }
+            }
+            buffer.toString()
+        }
+
+        if (rawResult.isBlank()) {
+            throw IllegalStateException("Chitti returned an empty reply.")
+        }
+        return ChittiReplyParser.parse(rawResult, isFinal = true)
+    }
+
+    /**
+     * Understands a recorded voice clip (Telugu, Telgish, or English WAV bytes) directly
+     * with Gemini multimodal audio input, emits `#HEARD <transcript>`, and replies in character.
+     */
+    suspend fun streamReplyFromAudio(
+        wavBytes: ByteArray,
+        recentHistory: List<ChatMessageEntity>,
+        settings: ChittiSettings,
+        facts: List<String>,
+        weatherContext: String?,
+        onPartialUpdate: (ParsedChittiReply) -> Unit
+    ): ParsedChittiReply {
+        val systemPrompt = ChittiPresets.buildSystemPrompt(
+            personalityId = settings.personalityId,
+            dialectId = settings.dialectId,
+            customDialect = settings.customDialect,
+            useWords = settings.useWords,
+            avoidWords = settings.avoidWords,
+            facts = facts
+        ) + "\n\n## Audio Input Rule\n" +
+            "The user sent a voice recording in Telugu, Telgish, or English. " +
+            "First, listen carefully and include ONE hidden line at the VERY END: " +
+            "`#HEARD <exact short transcript of what the user said>`\n" +
+            "If the audio is silent or unintelligible, still respond playfully asking them to repeat it."
+
+        val primary = createModel(PRIMARY_MODEL, ThinkingLevel.LOW, systemPrompt)
+        val fallback = createModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, systemPrompt)
+        val chatHistory = buildHistoryContent(recentHistory)
+        val promptContent = content {
+            inlineData(wavBytes, "audio/wav")
+            text(
+                buildContextHeader(settings, weatherContext) +
+                    "Listen to the user's voice message and respond as Chitti in character."
+            )
+        }
+
+        val rawResult = runWithFallback(primary, fallback) { model ->
+            val chat = model.startChat(history = chatHistory)
+            val buffer = StringBuilder()
+            chat.sendMessageStream(promptContent).collect { chunk ->
                 val delta = chunk.text
                 if (!delta.isNullOrEmpty()) {
                     buffer.append(delta)

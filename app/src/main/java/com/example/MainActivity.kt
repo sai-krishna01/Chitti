@@ -98,6 +98,7 @@ fun ChittiAppRoot(vm: ChittiViewModel = viewModel()) {
     val reminders by vm.reminders.collectAsStateWithLifecycle()
     val mood by vm.mood.collectAsStateWithLifecycle()
     val activity by vm.activity.collectAsStateWithLifecycle()
+    val isSynthesizing by vm.isSynthesizing.collectAsStateWithLifecycle()
     val rmsLevel by vm.rmsLevel.collectAsStateWithLifecycle()
     val teluguLine by vm.currentTeluguLine.collectAsStateWithLifecycle()
     val englishSubtitle by vm.currentEnglishSubtitle.collectAsStateWithLifecycle()
@@ -107,6 +108,7 @@ fun ChittiAppRoot(vm: ChittiViewModel = viewModel()) {
     val errorBanner by vm.errorBanner.collectAsStateWithLifecycle()
     val toastBanner by vm.toastBanner.collectAsStateWithLifecycle()
     val teluguVoiceAvailable by vm.teluguVoiceAvailable.collectAsStateWithLifecycle()
+    val activeVoiceEngine by vm.activeVoiceEngine.collectAsStateWithLifecycle()
     val dueReminder by vm.activeDueReminder.collectAsStateWithLifecycle()
 
     var currentTab by remember { mutableStateOf(ChittiTab.COMPANION) }
@@ -117,6 +119,13 @@ fun ChittiAppRoot(vm: ChittiViewModel = viewModel()) {
     ) { granted ->
         if (granted) {
             vm.toggleListening()
+        } else {
+            vm.clearError()
+            android.widget.Toast.makeText(
+                context,
+                "Allow microphone permission to talk to Chitti",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
         }
     }
 
@@ -136,6 +145,13 @@ fun ChittiAppRoot(vm: ChittiViewModel = viewModel()) {
         toastBanner?.let { msg ->
             snackbarHostState.showSnackbar(msg)
             vm.clearToast()
+        }
+    }
+
+    LaunchedEffect(errorBanner, currentTab) {
+        if (currentTab != ChittiTab.COMPANION && errorBanner != null) {
+            snackbarHostState.showSnackbar(errorBanner!!)
+            vm.clearError()
         }
     }
 
@@ -240,6 +256,7 @@ fun ChittiAppRoot(vm: ChittiViewModel = viewModel()) {
                             ChittiTab.COMPANION -> CompanionScreen(
                                 mood = mood,
                                 activity = activity,
+                                isSynthesizing = isSynthesizing,
                                 rmsLevel = rmsLevel,
                                 teluguLine = teluguLine,
                                 englishSubtitle = englishSubtitle,
@@ -264,7 +281,7 @@ fun ChittiAppRoot(vm: ChittiViewModel = viewModel()) {
                                 activity = activity,
                                 onSendMessage = vm::sendMessage,
                                 onMicClick = { requestMicAndListen() },
-                                onSpeakText = { te, en -> vm.voiceManager.speak(te, en) },
+                                onSpeakText = { te, en -> vm.voiceManager.speak(te, en, mood) },
                                 onClearChats = vm::clearChats
                             )
 
@@ -282,6 +299,7 @@ fun ChittiAppRoot(vm: ChittiViewModel = viewModel()) {
                                 settings = settings,
                                 weather = weather,
                                 teluguVoiceAvailable = teluguVoiceAvailable,
+                                activeVoiceEngine = activeVoiceEngine,
                                 onUpdateSettings = vm::updateSettings,
                                 onPreviewMood = {
                                     vm.setMoodPreview(it)

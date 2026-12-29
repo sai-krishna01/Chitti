@@ -64,6 +64,7 @@ fun StudioScreen(
     settings: ChittiSettings,
     weather: WeatherSnapshot?,
     teluguVoiceAvailable: Boolean,
+    activeVoiceEngine: String,
     onUpdateSettings: ((ChittiSettings) -> ChittiSettings) -> Unit,
     onPreviewMood: (ChittiMood) -> Unit,
     onTestVoice: () -> Unit,
@@ -358,15 +359,57 @@ fun StudioScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("Auto-speak replies", style = MaterialTheme.typography.titleSmall)
                                 Text(
-                                    text = if (teluguVoiceAvailable) "Telugu voice ready on device"
-                                    else "Using device English/fallback voice",
+                                    text = "Engine: $activeVoiceEngine",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                             }
                             Switch(
                                 checked = settings.autoSpeak,
                                 onCheckedChange = { checked -> onUpdateSettings { it.copy(autoSpeak = checked) } }
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Natural Telugu AI Voice", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    text = if (settings.useCloudVoice) "Uses Gemini TTS (works without voice pack)"
+                                    else if (teluguVoiceAvailable) "Uses installed device Telugu TTS"
+                                    else "Uses device fallback TTS",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = settings.useCloudVoice,
+                                onCheckedChange = { checked -> onUpdateSettings { it.copy(useCloudVoice = checked) } },
+                                modifier = Modifier.testTag("cloud_voice_switch")
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Direct Mic Mode", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    text = if (settings.useDirectMic) "Best for Telugu/Telgish on all phones"
+                                    else "Uses Android SpeechRecognizer",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = settings.useDirectMic,
+                                onCheckedChange = { checked -> onUpdateSettings { it.copy(useDirectMic = checked) } },
+                                modifier = Modifier.testTag("direct_mic_switch")
                             )
                         }
 

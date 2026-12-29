@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.ChittiActivity
 import com.example.data.ChittiAiService
 import com.example.data.ChittiMood
+import com.example.data.ParsedChittiReply
 import com.example.data.WeatherService
 import com.example.data.WeatherSnapshot
 import com.example.data.local.ChatMessageEntity
@@ -81,6 +82,9 @@ class ChittiViewModel(application: Application) : AndroidViewModel(application) 
         onSpeechResult = { transcript ->
             sendMessage(transcript)
         },
+        onAudioClipReady = { wavBytes ->
+            sendAudioMessage(wavBytes)
+        },
         onSpeechError = { msg ->
             _errorBanner.value = msg
         }
@@ -88,9 +92,11 @@ class ChittiViewModel(application: Application) : AndroidViewModel(application) 
 
     val isListening: StateFlow<Boolean> = voiceManager.isListening
     val isSpeaking: StateFlow<Boolean> = voiceManager.isSpeaking
+    val isSynthesizing: StateFlow<Boolean> = voiceManager.isSynthesizing
     val rmsLevel: StateFlow<Float> = voiceManager.rmsLevel
     val partialTranscript: StateFlow<String> = voiceManager.partialTranscript
     val teluguVoiceAvailable: StateFlow<Boolean> = voiceManager.teluguVoiceAvailable
+    val activeVoiceEngine: StateFlow<String> = voiceManager.activeVoiceEngine
 
     val activity: StateFlow<ChittiActivity> = combine(
         isListening,
@@ -117,7 +123,12 @@ class ChittiViewModel(application: Application) : AndroidViewModel(application) 
     init {
         viewModelScope.launch {
             settings.collect { s ->
-                voiceManager.updateVoiceConfig(s.speechLangTag, s.voiceRate, s.voicePitch)
+                voiceManager.updateVoiceConfig(
+                    langTag = s.speechLangTag,
+                    rate = s.voiceRate,
+                    pitch = s.voicePitch,
+                    cloudVoiceEnabled = s.useCloudVoice
+                )
             }
         }
         refreshWeather()
@@ -148,7 +159,7 @@ class ChittiViewModel(application: Application) : AndroidViewModel(application) 
                     _currentTeluguLine.value = rem.teluguMessage
                     _currentEnglishSubtitle.value = "Reminder: ${rem.englishLabel}"
                     if (settings.value.autoSpeak) {
-                        voiceManager.speak(rem.teluguMessage, rem.englishLabel)
+                        voiceManager.speak(rem.teluguMessage, rem.englishLabel, ChittiMood.EXCITED)
                     }
                 }
                 delay(10_000L)
@@ -176,7 +187,7 @@ class ChittiViewModel(application: Application) : AndroidViewModel(application) 
         _currentTeluguLine.value = reaction.second
         _currentEnglishSubtitle.value = reaction.third
         if (settings.value.autoSpeak) {
-            voiceManager.speak(reaction.second, reaction.third)
+            voiceManager.speak(reaction.second, reaction.third, reaction.first)
         }
     }
 
@@ -186,10 +197,13 @@ class ChittiViewModel(application: Application) : AndroidViewModel(application) 
 
     fun toggleListening() {
         if (isListening.value) {
-            voiceManager.stopListening()
+            voiceManager.stopListening(cancelRecording = false)
         } else {
             _errorBanner.value = null
-            voiceManager.startListening(settings.value.speechLangTag)
+            voiceManager.startListening(
+                langTag = settings.value.speechLangTag,
+                useDirectMic = settings.value.useDirectMic
+            )
         }
     }
 
@@ -204,16 +218,18 @@ class ChittiViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun speakCurrentLine() {
-        voiceManager.speak(_currentTeluguLine.value, _currentEnglishSubtitle.value)
+        voiceManager.speak(_currentTeluguLine.value, _currentEnglishSubtitle.value, _mood.value)
     }
 
     fun testVoice() {
+        _errorBanner.value = null
         val line = "హాయ్ రా! నేను చిట్టి, నీ తెలుగు ఏఐ ఫ్రెండ్!"
         val en = "Hi! I am Chitti, your Telugu AI friend!"
         _mood.value = ChittiMood.HAPPY
         _currentTeluguLine.value = line
         _currentEnglishSubtitle.value = en
-        voiceManager.speak(line, en)
+        voiceManager.speak(line, en, ChittiMood.HAPPY)
+        _toastBanner.value = "Playing Chitti voice (${activeVoiceEngine.value})"
     }
 
     fun refreshWeather(overrideCity: String? = null) {
@@ -224,6 +240,96 @@ class ChittiViewModel(application: Application) : AndroidViewModel(application) 
             val result = WeatherService.fetchWeather(targetCity)
             _weather.value = result
             _isWeatherLoading.value = false
+        }
+    }
+
+    private suspend fun handleParsedReply(
+        parsed: ParsedChittiReply,
+        factList: List<String>,
+        curSettings: ChittiSettings
+    ) {
+        _mood.value = parsed.mood
+        _currentTeluguLine.value = parsed.teluguText
+        _currentEnglishSubtitle.value = parsed.englishSubtitle
+
+        dao.insertMessage(
+            ChatMessageEntity(
+                isUser = false,
+                teluguText = parsed.teluguText,
+                englishSubtitle = parsed.englishSubtitle,
+                moodKey = parsed.mood.key
+            )
+        )
+
+        for (fact in parsed.facts) {
+            if (factList.none { it.equals(fact, ignoreCase = true) }) {
+                dao.insertFact(FactEntity(text = fact))
+                _toastBanner.value = "Remembered: $fact"
+            }
+        }
+
+        for (rem in parsed.reminders) {
+            val due = System.currentTimeMillis() + (rem.minutesFromNow * 60_000L).toLong()
+            dao.insertReminder(
+                ReminderEntity(
+                    teluguMessage = rem.teluguMessage,
+                    englishLabel = rem.englishLabel,
+                    dueAtMillis = due
+                )
+            )
+            _toastBanner.value = "Reminder set: ${rem.englishLabel}"
+        }
+
+        if (curSettings.autoSpeak) {
+            voiceManager.speak(parsed.teluguText, parsed.englishSubtitle, parsed.mood)
+        }
+    }
+
+    fun sendAudioMessage(wavBytes: ByteArray) {
+        if (_isThinking.value) return
+        voiceManager.stopSpeaking()
+        _errorBanner.value = null
+        _isThinking.value = true
+        _mood.value = ChittiMood.THINKING
+        _currentTeluguLine.value = "వింటున్నాను రా…"
+        _currentEnglishSubtitle.value = "Processing your voice message…"
+
+        viewModelScope.launch {
+            val historyBefore = messages.value
+            try {
+                val curSettings = settings.value
+                val factList = dao.getRecentFactTexts()
+                val weatherCtx = _weather.value?.summary
+
+                val parsed = aiService.streamReplyFromAudio(
+                    wavBytes = wavBytes,
+                    recentHistory = historyBefore,
+                    settings = curSettings,
+                    facts = factList,
+                    weatherContext = weatherCtx,
+                    onPartialUpdate = { partial ->
+                        _mood.value = partial.mood
+                        _currentTeluguLine.value = partial.teluguText
+                        _currentEnglishSubtitle.value = partial.englishSubtitle
+                    }
+                )
+
+                val heardLabel = parsed.heardTranscript.ifBlank { "🎤 Voice message" }
+                dao.insertMessage(ChatMessageEntity(isUser = true, teluguText = heardLabel))
+                handleParsedReply(parsed, factList, curSettings)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Audio AI reply timed out", e)
+                _mood.value = ChittiMood.SAD
+                _errorBanner.value = "Chitti took too long to process your voice. Please try again."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Audio AI reply failed", e)
+                _mood.value = ChittiMood.SURPRISED
+                _errorBanner.value = e.localizedMessage ?: "Couldn't process voice message right now."
+            } finally {
+                _isThinking.value = false
+            }
         }
     }
 
@@ -266,43 +372,7 @@ class ChittiViewModel(application: Application) : AndroidViewModel(application) 
                     }
                 )
 
-                _mood.value = parsed.mood
-                _currentTeluguLine.value = parsed.teluguText
-                _currentEnglishSubtitle.value = parsed.englishSubtitle
-
-                dao.insertMessage(
-                    ChatMessageEntity(
-                        isUser = false,
-                        teluguText = parsed.teluguText,
-                        englishSubtitle = parsed.englishSubtitle,
-                        moodKey = parsed.mood.key
-                    )
-                )
-
-                // Save extracted facts
-                for (fact in parsed.facts) {
-                    if (factList.none { it.equals(fact, ignoreCase = true) }) {
-                        dao.insertFact(FactEntity(text = fact))
-                        _toastBanner.value = "Remembered: $fact"
-                    }
-                }
-
-                // Save extracted reminders
-                for (rem in parsed.reminders) {
-                    val due = System.currentTimeMillis() + (rem.minutesFromNow * 60_000L).toLong()
-                    dao.insertReminder(
-                        ReminderEntity(
-                            teluguMessage = rem.teluguMessage,
-                            englishLabel = rem.englishLabel,
-                            dueAtMillis = due
-                        )
-                    )
-                    _toastBanner.value = "Reminder set: ${rem.englishLabel}"
-                }
-
-                if (curSettings.autoSpeak) {
-                    voiceManager.speak(parsed.teluguText, parsed.englishSubtitle)
-                }
+                handleParsedReply(parsed, factList, curSettings)
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "AI reply timed out", e)
                 _mood.value = ChittiMood.SAD
