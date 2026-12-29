@@ -16,6 +16,7 @@ import com.example.data.local.ChittiSettings
 import com.example.data.local.ChittiSettingsStore
 import com.example.data.local.FactEntity
 import com.example.data.local.ReminderEntity
+import com.example.firebase.ensureFirebaseInitialized
 import com.example.voice.ChittiVoiceManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
@@ -121,6 +122,7 @@ class ChittiViewModel(application: Application) : AndroidViewModel(application) 
     )
 
     init {
+        ensureFirebaseInitialized(application)
         viewModelScope.launch {
             settings.collect { s ->
                 voiceManager.updateVoiceConfig(
@@ -295,6 +297,7 @@ class ChittiViewModel(application: Application) : AndroidViewModel(application) 
         _currentEnglishSubtitle.value = "Processing your voice message…"
 
         viewModelScope.launch {
+            ensureFirebaseInitialized(getApplication())
             val historyBefore = messages.value
             try {
                 val curSettings = settings.value
@@ -320,12 +323,16 @@ class ChittiViewModel(application: Application) : AndroidViewModel(application) 
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Audio AI reply timed out", e)
                 _mood.value = ChittiMood.SAD
+                _currentTeluguLine.value = "అయ్యో రా, టైమ్ అవుట్ అయింది."
+                _currentEnglishSubtitle.value = "Timed out. Please tap mic and try again."
                 _errorBanner.value = "Chitti took too long to process your voice. Please try again."
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Audio AI reply failed", e)
                 _mood.value = ChittiMood.SURPRISED
+                _currentTeluguLine.value = "అయ్యో రా, చిన్న ఎర్రర్ వచ్చింది."
+                _currentEnglishSubtitle.value = "Tap mic or try sending a text message."
                 _errorBanner.value = e.localizedMessage ?: "Couldn't process voice message right now."
             } finally {
                 _isThinking.value = false
@@ -343,6 +350,7 @@ class ChittiViewModel(application: Application) : AndroidViewModel(application) 
         _mood.value = ChittiMood.THINKING
 
         viewModelScope.launch {
+            ensureFirebaseInitialized(getApplication())
             val historyBefore = messages.value
             dao.insertMessage(ChatMessageEntity(isUser = true, teluguText = text))
 
@@ -376,12 +384,16 @@ class ChittiViewModel(application: Application) : AndroidViewModel(application) 
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "AI reply timed out", e)
                 _mood.value = ChittiMood.SAD
+                _currentTeluguLine.value = "అయ్యో రా, టైమ్ అవుట్ అయింది."
+                _currentEnglishSubtitle.value = "Timed out. Check your internet and try again."
                 _errorBanner.value = "Chitti took too long to reply. Check your internet and try again."
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "AI reply failed", e)
                 _mood.value = ChittiMood.SURPRISED
+                _currentTeluguLine.value = "అయ్యో రా, చిన్న ఎర్రర్ వచ్చింది."
+                _currentEnglishSubtitle.value = "Tap mic or try sending your message again."
                 _errorBanner.value = e.localizedMessage ?: "Couldn't reach Chitti right now."
             } finally {
                 _isThinking.value = false

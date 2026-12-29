@@ -9,6 +9,7 @@ import android.media.AudioTrack
 import android.os.Build
 import android.util.Log
 import com.example.data.ChittiMood
+import com.example.firebase.ensureFirebaseInitialized
 import com.google.firebase.Firebase
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.InlineDataPart
@@ -123,6 +124,11 @@ class GeminiAudioPlayer(private val context: Context) {
         mood: ChittiMood,
         languageCode: String
     ): ByteArray? {
+        if (ensureFirebaseInitialized(context) == null) {
+            Log.w(TAG, "FirebaseApp unavailable; skipping Gemini TTS")
+            return null
+        }
+
         val prompt = content {
             text(text, speechMetadata = SpeechMetadata(style = moodToStyle(mood)))
         }

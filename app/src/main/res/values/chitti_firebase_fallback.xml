@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Fallback identifiers used ONLY when an APK is built without google-services.json
+         (e.g. GitHub Actions export). Never conflicts with processDebugGoogleServices. -->
+    <string name="chitti_fb_app_id" translatable="false">1:738498620503:android:0e5fb8216fa5a9576c4712</string>
+    <string name="chitti_fb_api_key" translatable="false">AIzaSyCQdURT5YWPX8KLfFPe2rjWDYgmpe4XO68</string>
+    <string name="chitti_fb_project_id" translatable="false">gen-lang-client-0029831995</string>
+    <string name="chitti_fb_sender_id" translatable="false">738498620503</string>
+    <string name="chitti_fb_storage_bucket" translatable="false">gen-lang-client-0029831995.firebasestorage.app</string>
+</resources>
