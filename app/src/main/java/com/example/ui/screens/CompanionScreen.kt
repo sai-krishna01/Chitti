@@ -34,9 +34,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.AssistChip
@@ -73,6 +75,7 @@ import com.example.data.ChittiActivity
 import com.example.data.ChittiMood
 import com.example.data.ChittiPresets
 import com.example.data.WeatherSnapshot
+import com.example.data.WebSource
 import com.example.data.local.ChittiSettings
 import com.example.ui.components.ChittiFace
 import com.example.ui.theme.NotoSansTeluguFontFamily
@@ -99,6 +102,9 @@ fun CompanionScreen(
     onRefreshWeather: () -> Unit,
     onSendMessage: (String) -> Unit,
     onOpenStudio: () -> Unit,
+    webSources: List<WebSource> = emptyList(),
+    onOpenWebSource: (String) -> Unit = {},
+    onPickScreenImage: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var inputText by remember { mutableStateOf("") }
@@ -352,6 +358,45 @@ fun CompanionScreen(
             }
         }
 
+        // Live Web Search Source Pills
+        if (webSources.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 600.dp)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                webSources.forEach { src ->
+                    AssistChip(
+                        onClick = { onOpenWebSource(src.url) },
+                        label = {
+                            Text(
+                                text = src.title.take(28),
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.OpenInNew,
+                                contentDescription = "Open source",
+                                modifier = Modifier.size(14.dp)
+                            )
+                        },
+                        colors = AssistChipDefaults.assistChipColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                            labelColor = MaterialTheme.colorScheme.primary,
+                            leadingIconContentColor = MaterialTheme.colorScheme.primary
+                        ),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+                    )
+                }
+            }
+        }
+
         Spacer(Modifier.height(14.dp))
 
         // Quick Starter Prompt Chips
@@ -457,6 +502,25 @@ fun CompanionScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            Surface(
+                onClick = onPickScreenImage,
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("home_screen_picker_button")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Filled.AddPhotoAlternate,
+                        contentDescription = "Share screenshot or photo",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+
             OutlinedTextField(
                 value = inputText,
                 onValueChange = { inputText = it },

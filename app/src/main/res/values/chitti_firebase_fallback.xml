@@ -7,4 +7,5 @@
     <string name="chitti_fb_project_id" translatable="false">gen-lang-client-0029831995</string>
     <string name="chitti_fb_sender_id" translatable="false">738498620503</string>
     <string name="chitti_fb_storage_bucket" translatable="false">gen-lang-client-0029831995.firebasestorage.app</string>
+    <string name="chitti_recaptcha_site_key" translatable="false">6Lcfk1IuAAAAAL7ew9fKy7epz_mNPLd8EJWyxhMK</string>
 </resources>

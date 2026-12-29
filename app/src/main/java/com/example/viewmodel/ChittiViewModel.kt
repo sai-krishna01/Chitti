@@ -1,24 +1,33 @@
 package com.example.viewmodel
 
 import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ChittiActivity
 import com.example.data.ChittiAiService
+import com.example.data.ChittiDeviceActions
 import com.example.data.ChittiMood
 import com.example.data.ParsedChittiReply
 import com.example.data.WeatherService
 import com.example.data.WeatherSnapshot
+import com.example.data.WebSource
 import com.example.data.local.ChatMessageEntity
 import com.example.data.local.ChittiDatabase
 import com.example.data.local.ChittiSettings
 import com.example.data.local.ChittiSettingsStore
 import com.example.data.local.FactEntity
 import com.example.data.local.ReminderEntity
+import com.example.firebase.clearCustomDebugToken
 import com.example.firebase.ensureFirebaseInitialized
+import com.example.firebase.getAppCheckMode
+import com.example.firebase.saveCustomDebugToken
 import com.example.voice.ChittiVoiceManager
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,10 +39,12 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class ChittiViewModel(application: Application) : AndroidViewModel(application) {
     companion object {
         private const val TAG = "ChittiViewModel"
+        private const val MAX_IMAGE_DIM = 1280
     }
 
     private val dao = ChittiDatabase.getInstance(application).chittiDao()
@@ -62,6 +73,12 @@ class ChittiViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _currentEnglishSubtitle = MutableStateFlow("Hey, you're here! What's the scene today?")
     val currentEnglishSubtitle: StateFlow<String> = _currentEnglishSubtitle.asStateFlow()
+
+    private val _webSources = MutableStateFlow<List<WebSource>>(emptyList())
+    val webSources: StateFlow<List<WebSource>> = _webSources.asStateFlow()
+
+    private val _appCheckMode = MutableStateFlow(getAppCheckMode(application))
+    val appCheckMode: StateFlow<String> = _appCheckMode.asStateFlow()
 
     private val _errorBanner = MutableStateFlow<String?>(null)
     val errorBanner: StateFlow<String?> = _errorBanner.asStateFlow()
@@ -123,13 +140,16 @@ class ChittiViewModel(application: Application) : AndroidViewModel(application) 
 
     init {
         ensureFirebaseInitialized(application)
+        _appCheckMode.value = getAppCheckMode(application)
         viewModelScope.launch {
             settings.collect { s ->
                 voiceManager.updateVoiceConfig(
                     langTag = s.speechLangTag,
                     rate = s.voiceRate,
                     pitch = s.voicePitch,
-                    cloudVoiceEnabled = s.useCloudVoice
+                    cloudVoiceEnabled = s.useCloudVoice,
+                    voiceName = s.voiceName,
+                    personalityId = s.personalityId
                 )
             }
         }
@@ -181,6 +201,29 @@ class ChittiViewModel(application: Application) : AndroidViewModel(application) 
         _toastBanner.value = null
     }
 
+    fun saveDebugToken(rawToken: String) {
+        val ok = saveCustomDebugToken(getApplication(), rawToken)
+        _appCheckMode.value = if (ok) "Debug Token (Restart app)" else getAppCheckMode(getApplication())
+        _toastBanner.value = if (ok) {
+            "Debug token saved — close & reopen Chitti to activate."
+        } else {
+            "Enter a valid non-empty debug token."
+        }
+    }
+
+    fun clearDebugToken() {
+        clearCustomDebugToken(getApplication())
+        _appCheckMode.value = "reCAPTCHA Enterprise (Restart app)"
+        _toastBanner.value = "Custom token cleared — reopen Chitti to use reCAPTCHA."
+    }
+
+    fun openWebSource(url: String) {
+        val res = ChittiDeviceActions.openUrl(getApplication(), url)
+        if (!res.success) {
+            _toastBanner.value = res.label
+        }
+    }
+
     fun onPokeFace() {
         if (_isThinking.value || isListening.value) return
         val reaction = pokeReactions[pokeIndex % pokeReactions.size]
@@ -225,13 +268,13 @@ class ChittiViewModel(application: Application) : AndroidViewModel(application) 
 
     fun testVoice() {
         _errorBanner.value = null
-        val line = "హాయ్ రా! నేను చిట్టి, నీ తెలుగు ఏఐ ఫ్రెండ్!"
-        val en = "Hi! I am Chitti, your Telugu AI friend!"
+        val line = "హాయ్ రా! నేను చిట్టి, నీ తెలుగు ఏఐ ఫ్రెండ్! ఇప్పుడు నా వాయిస్ మనిషిలా ఉందా?"
+        val en = "Hi! I'm Chitti, your Telugu AI friend! Does my voice sound human now?"
         _mood.value = ChittiMood.HAPPY
         _currentTeluguLine.value = line
         _currentEnglishSubtitle.value = en
         voiceManager.speak(line, en, ChittiMood.HAPPY)
-        _toastBanner.value = "Playing Chitti voice (${activeVoiceEngine.value})"
+        _toastBanner.value = "Playing ${activeVoiceEngine.value}"
     }
 
     fun refreshWeather(overrideCity: String? = null) {
@@ -245,6 +288,15 @@ class ChittiViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private fun formatAiError(e: Exception): String {
+        val raw = e.localizedMessage ?: e.message ?: "Couldn't reach Chitti right now."
+        return if (raw.contains("App Check", ignoreCase = true)) {
+            "$raw (Re-open app after installing latest APK, or add a debug token in Studio -> Security.)"
+        } else {
+            raw
+        }
+    }
+
     private suspend fun handleParsedReply(
         parsed: ParsedChittiReply,
         factList: List<String>,
@@ -253,6 +305,7 @@ class ChittiViewModel(application: Application) : AndroidViewModel(application) 
         _mood.value = parsed.mood
         _currentTeluguLine.value = parsed.teluguText
         _currentEnglishSubtitle.value = parsed.englishSubtitle
+        _webSources.value = parsed.webSources
 
         dao.insertMessage(
             ChatMessageEntity(
@@ -282,6 +335,13 @@ class ChittiViewModel(application: Application) : AndroidViewModel(application) 
             _toastBanner.value = "Reminder set: ${rem.englishLabel}"
         }
 
+        if (curSettings.phoneActionsEnabled) {
+            for (action in parsed.actions) {
+                val res = ChittiDeviceActions.execute(getApplication(), action)
+                _toastBanner.value = res.label
+            }
+        }
+
         if (curSettings.autoSpeak) {
             voiceManager.speak(parsed.teluguText, parsed.englishSubtitle, parsed.mood)
         }
@@ -291,6 +351,7 @@ class ChittiViewModel(application: Application) : AndroidViewModel(application) 
         if (_isThinking.value) return
         voiceManager.stopSpeaking()
         _errorBanner.value = null
+        _webSources.value = emptyList()
         _isThinking.value = true
         _mood.value = ChittiMood.THINKING
         _currentTeluguLine.value = "వింటున్నాను రా…"
@@ -314,6 +375,9 @@ class ChittiViewModel(application: Application) : AndroidViewModel(application) 
                         _mood.value = partial.mood
                         _currentTeluguLine.value = partial.teluguText
                         _currentEnglishSubtitle.value = partial.englishSubtitle
+                        if (partial.webSources.isNotEmpty()) {
+                            _webSources.value = partial.webSources
+                        }
                     }
                 )
 
@@ -333,10 +397,99 @@ class ChittiViewModel(application: Application) : AndroidViewModel(application) 
                 _mood.value = ChittiMood.SURPRISED
                 _currentTeluguLine.value = "అయ్యో రా, చిన్న ఎర్రర్ వచ్చింది."
                 _currentEnglishSubtitle.value = "Tap mic or try sending a text message."
-                _errorBanner.value = e.localizedMessage ?: "Couldn't process voice message right now."
+                _errorBanner.value = formatAiError(e)
             } finally {
                 _isThinking.value = false
             }
+        }
+    }
+
+    fun analyzeScreenImage(uri: Uri, userQuestion: String = "") {
+        if (_isThinking.value) return
+        voiceManager.stopSpeaking()
+        _errorBanner.value = null
+        _webSources.value = emptyList()
+        _isThinking.value = true
+        _mood.value = ChittiMood.THINKING
+        _currentTeluguLine.value = "స్క్రీన్ చూస్తున్నా రా…"
+        _currentEnglishSubtitle.value = "Reading your screenshot / photo…"
+
+        viewModelScope.launch {
+            ensureFirebaseInitialized(getApplication())
+            val historyBefore = messages.value
+            try {
+                val bitmap = withContext(Dispatchers.IO) { decodeScaledBitmap(uri) }
+                if (bitmap == null) {
+                    _mood.value = ChittiMood.SAD
+                    _currentTeluguLine.value = "ఆ ఫోటో ఓపెన్ అవ్వలేదు రా."
+                    _currentEnglishSubtitle.value = "Could not load that image. Please pick another."
+                    _errorBanner.value = "Couldn't read the selected screenshot/photo."
+                    return@launch
+                }
+
+                dao.insertMessage(
+                    ChatMessageEntity(
+                        isUser = true,
+                        teluguText = if (userQuestion.isNotBlank()) "📷 $userQuestion" else "📷 Shared screenshot / photo"
+                    )
+                )
+
+                val curSettings = settings.value
+                val factList = dao.getRecentFactTexts()
+                val weatherCtx = _weather.value?.summary
+
+                val parsed = aiService.streamReplyFromImage(
+                    bitmap = bitmap,
+                    userQuestion = userQuestion,
+                    recentHistory = historyBefore,
+                    settings = curSettings,
+                    facts = factList,
+                    weatherContext = weatherCtx,
+                    onPartialUpdate = { partial ->
+                        _mood.value = partial.mood
+                        _currentTeluguLine.value = partial.teluguText
+                        _currentEnglishSubtitle.value = partial.englishSubtitle
+                        if (partial.webSources.isNotEmpty()) {
+                            _webSources.value = partial.webSources
+                        }
+                    }
+                )
+                handleParsedReply(parsed, factList, curSettings)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Image analysis timed out", e)
+                _mood.value = ChittiMood.SAD
+                _currentTeluguLine.value = "అయ్యో రా, టైమ్ అవుట్ అయింది."
+                _currentEnglishSubtitle.value = "Timed out reading that screen. Try again."
+                _errorBanner.value = "Chitti took too long analyzing the screenshot."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Image analysis failed", e)
+                _mood.value = ChittiMood.SURPRISED
+                _currentTeluguLine.value = "అయ్యో రా, చిన్న ఎర్రర్ వచ్చింది."
+                _currentEnglishSubtitle.value = "Try picking that screenshot again."
+                _errorBanner.value = formatAiError(e)
+            } finally {
+                _isThinking.value = false
+            }
+        }
+    }
+
+    private fun decodeScaledBitmap(uri: Uri): Bitmap? {
+        val resolver = getApplication<Application>().contentResolver
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        resolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, bounds)
+        } ?: return null
+
+        var sampleSize = 1
+        while (bounds.outWidth / sampleSize > MAX_IMAGE_DIM || bounds.outHeight / sampleSize > MAX_IMAGE_DIM) {
+            sampleSize *= 2
+        }
+
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        return resolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, decodeOpts)
         }
     }
 
@@ -346,6 +499,7 @@ class ChittiViewModel(application: Application) : AndroidViewModel(application) 
 
         voiceManager.stopSpeaking()
         _errorBanner.value = null
+        _webSources.value = emptyList()
         _isThinking.value = true
         _mood.value = ChittiMood.THINKING
 
@@ -377,6 +531,9 @@ class ChittiViewModel(application: Application) : AndroidViewModel(application) 
                         _mood.value = partial.mood
                         _currentTeluguLine.value = partial.teluguText
                         _currentEnglishSubtitle.value = partial.englishSubtitle
+                        if (partial.webSources.isNotEmpty()) {
+                            _webSources.value = partial.webSources
+                        }
                     }
                 )
 
@@ -394,7 +551,7 @@ class ChittiViewModel(application: Application) : AndroidViewModel(application) 
                 _mood.value = ChittiMood.SURPRISED
                 _currentTeluguLine.value = "అయ్యో రా, చిన్న ఎర్రర్ వచ్చింది."
                 _currentEnglishSubtitle.value = "Tap mic or try sending your message again."
-                _errorBanner.value = e.localizedMessage ?: "Couldn't reach Chitti right now."
+                _errorBanner.value = formatAiError(e)
             } finally {
                 _isThinking.value = false
             }
@@ -449,6 +606,7 @@ class ChittiViewModel(application: Application) : AndroidViewModel(application) 
     fun clearChats() {
         viewModelScope.launch {
             dao.clearMessages()
+            _webSources.value = emptyList()
             _toastBanner.value = "Chat history cleared"
         }
     }
@@ -458,6 +616,7 @@ class ChittiViewModel(application: Application) : AndroidViewModel(application) 
             dao.clearMessages()
             dao.clearFacts()
             dao.clearReminders()
+            _webSources.value = emptyList()
             _mood.value = ChittiMood.HAPPY
             _currentTeluguLine.value = "ఫ్రెష్ స్టార్ట్ మామా! మళ్ళీ మొదటి నుండి మొదలుపెడదాం!"
             _currentEnglishSubtitle.value = "Fresh start buddy! Let's begin anew!"

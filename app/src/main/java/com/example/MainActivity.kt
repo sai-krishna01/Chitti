@@ -8,6 +8,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -109,6 +110,8 @@ fun ChittiAppRoot(vm: ChittiViewModel = viewModel()) {
     val toastBanner by vm.toastBanner.collectAsStateWithLifecycle()
     val teluguVoiceAvailable by vm.teluguVoiceAvailable.collectAsStateWithLifecycle()
     val activeVoiceEngine by vm.activeVoiceEngine.collectAsStateWithLifecycle()
+    val webSources by vm.webSources.collectAsStateWithLifecycle()
+    val appCheckMode by vm.appCheckMode.collectAsStateWithLifecycle()
     val dueReminder by vm.activeDueReminder.collectAsStateWithLifecycle()
 
     var currentTab by remember { mutableStateOf(ChittiTab.COMPANION) }
@@ -139,6 +142,20 @@ fun ChittiAppRoot(vm: ChittiViewModel = viewModel()) {
         } else {
             audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
+    }
+
+    val screenPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            vm.analyzeScreenImage(uri)
+        }
+    }
+
+    fun pickScreenOrPhoto() {
+        screenPickerLauncher.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        )
     }
 
     LaunchedEffect(toastBanner) {
@@ -273,7 +290,10 @@ fun ChittiAppRoot(vm: ChittiViewModel = viewModel()) {
                                 onSpeakCurrent = vm::speakCurrentLine,
                                 onRefreshWeather = { vm.refreshWeather() },
                                 onSendMessage = vm::sendMessage,
-                                onOpenStudio = { currentTab = ChittiTab.STUDIO }
+                                onOpenStudio = { currentTab = ChittiTab.STUDIO },
+                                webSources = webSources,
+                                onOpenWebSource = vm::openWebSource,
+                                onPickScreenImage = { pickScreenOrPhoto() }
                             )
 
                             ChittiTab.CHAT -> ChatScreen(
@@ -282,7 +302,8 @@ fun ChittiAppRoot(vm: ChittiViewModel = viewModel()) {
                                 onSendMessage = vm::sendMessage,
                                 onMicClick = { requestMicAndListen() },
                                 onSpeakText = { te, en -> vm.voiceManager.speak(te, en, mood) },
-                                onClearChats = vm::clearChats
+                                onClearChats = vm::clearChats,
+                                onPickScreenImage = { pickScreenOrPhoto() }
                             )
 
                             ChittiTab.MEMORY -> MemoryScreen(
@@ -307,7 +328,10 @@ fun ChittiAppRoot(vm: ChittiViewModel = viewModel()) {
                                 },
                                 onTestVoice = vm::testVoice,
                                 onRefreshWeather = { vm.refreshWeather(it) },
-                                onResetAllMemory = vm::resetAllMemory
+                                onResetAllMemory = vm::resetAllMemory,
+                                appCheckMode = appCheckMode,
+                                onSaveDebugToken = vm::saveDebugToken,
+                                onClearDebugToken = vm::clearDebugToken
                             )
                         }
                     }

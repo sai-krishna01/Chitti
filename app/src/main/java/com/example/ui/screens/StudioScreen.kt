@@ -26,8 +26,10 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.LocationCity
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -58,6 +60,7 @@ import com.example.data.ChittiPresets
 import com.example.data.WeatherSnapshot
 import com.example.data.local.ChittiSettings
 import com.example.ui.theme.NotoSansTeluguFontFamily
+import com.example.voice.GeminiAudioPlayer
 
 @Composable
 fun StudioScreen(
@@ -70,12 +73,16 @@ fun StudioScreen(
     onTestVoice: () -> Unit,
     onRefreshWeather: (String) -> Unit,
     onResetAllMemory: () -> Unit,
+    appCheckMode: String = "reCAPTCHA Enterprise",
+    onSaveDebugToken: (String) -> Unit = {},
+    onClearDebugToken: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var cityDraft by remember(settings.city) { mutableStateOf(settings.city) }
     var useWordsDraft by remember(settings.useWords) { mutableStateOf(settings.useWords) }
     var avoidWordsDraft by remember(settings.avoidWords) { mutableStateOf(settings.avoidWords) }
     var customDialectDraft by remember(settings.customDialect) { mutableStateOf(settings.customDialect) }
+    var debugTokenDraft by remember { mutableStateOf("") }
     var showResetDialog by remember { mutableStateOf(false) }
 
     if (showResetDialog) {
@@ -392,6 +399,27 @@ fun StudioScreen(
                             )
                         }
 
+                        if (settings.useCloudVoice) {
+                            Text("Human AI Voice", style = MaterialTheme.typography.labelLarge)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                GeminiAudioPlayer.VOICE_OPTIONS.forEach { opt ->
+                                    FilterChip(
+                                        selected = settings.voiceName == opt.id,
+                                        onClick = { onUpdateSettings { it.copy(voiceName = opt.id) } },
+                                        label = {
+                                            Text("${opt.label} · ${opt.vibe}")
+                                        },
+                                        modifier = Modifier.testTag("voice_${opt.id.lowercase()}")
+                                    )
+                                }
+                            }
+                        }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -488,6 +516,135 @@ fun StudioScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.primary
                             )
+                        }
+                    }
+                }
+            }
+
+            // 5b. Internet & Phone Actions
+            item {
+                SectionLabel("Internet & Phone Powers")
+                Spacer(Modifier.height(8.dp))
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Public,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Column {
+                                    Text("Live Internet Search & URLs", style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        text = "Google Search grounding for live news, scores & links",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Switch(
+                                checked = settings.webSearchEnabled,
+                                onCheckedChange = { checked -> onUpdateSettings { it.copy(webSearchEnabled = checked) } },
+                                modifier = Modifier.testTag("web_search_switch")
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Phone & App Actions", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    text = "Open YouTube, WhatsApp, Maps, dialer, alarms, timers, settings & volume",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = settings.phoneActionsEnabled,
+                                onCheckedChange = { checked -> onUpdateSettings { it.copy(phoneActionsEnabled = checked) } },
+                                modifier = Modifier.testTag("phone_actions_switch")
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 5c. Security / App Check (advanced sideload helper)
+            item {
+                SectionLabel("Security (App Check)")
+                Spacer(Modifier.height(8.dp))
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Filled.Security,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Active: $appCheckMode",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Text(
+                            text = "Real-phone APKs automatically use reCAPTCHA Enterprise. Only paste a Firebase Console debug token below if you want to override it.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedTextField(
+                            value = debugTokenDraft,
+                            onValueChange = { debugTokenDraft = it },
+                            label = { Text("Optional App Check debug token") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = {
+                                    onSaveDebugToken(debugTokenDraft)
+                                    debugTokenDraft = ""
+                                },
+                                enabled = debugTokenDraft.isNotBlank(),
+                                modifier = Modifier.testTag("save_debug_token_button")
+                            ) {
+                                Text("Save Token")
+                            }
+                            OutlinedButton(
+                                onClick = onClearDebugToken,
+                                modifier = Modifier.testTag("clear_debug_token_button")
+                            ) {
+                                Text("Use reCAPTCHA")
+                            }
                         }
                     }
                 }

@@ -24,6 +24,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Mic
@@ -71,6 +72,7 @@ fun ChatScreen(
     onMicClick: () -> Unit,
     onSpeakText: (String, String) -> Unit,
     onClearChats: () -> Unit,
+    onPickScreenImage: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var inputText by remember { mutableStateOf("") }
@@ -266,6 +268,23 @@ fun ChatScreen(
                             contentDescription = "Voice input",
                             tint = if (activity == ChittiActivity.LISTENING) Color.White
                             else MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = onPickScreenImage,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("chat_screen_picker_button")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Filled.AddPhotoAlternate,
+                            contentDescription = "Share screenshot or photo",
+                            tint = MaterialTheme.colorScheme.primary
                         )
                     }
                 }

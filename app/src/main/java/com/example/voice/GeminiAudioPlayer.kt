@@ -28,21 +28,43 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.sqrt
 
+data class ChittiVoiceOption(
+    val id: String,
+    val label: String,
+    val vibe: String
+)
+
 /**
- * Generates natural Telugu/English speech via Firebase AI Logic Gemini TTS
- * (`gemini-3.8-flash-lite-tts` with fallback to `gemini-3.8-flash-tts`)
- * and plays returned WAV/PCM bytes directly through AudioTrack with AudioFocus.
- *
- * Works even on phones/emulators with no local Telugu TTS voice pack installed.
+ * Generates expressive, human-like Telugu/English speech via Firebase AI Logic Gemini TTS
+ * (`gemini-3.1-flash-tts-preview` first, with fallback to `gemini-3.8-flash-tts` and
+ * `gemini-3.8-flash-lite-tts`), and plays raw PCM/WAV audio directly through AudioTrack
+ * with accurate sample-rate detection, clean tail draining, and RMS lip-sync.
  */
 class GeminiAudioPlayer(private val context: Context) {
     companion object {
         private const val TAG = "GeminiAudioPlayer"
-        private const val PRIMARY_TTS_MODEL = "gemini-3.8-flash-lite-tts"
-        private const val FALLBACK_TTS_MODEL = "gemini-3.8-flash-tts"
-        private const val DEFAULT_VOICE = "Kore"
-        private const val TTS_TIMEOUT_MS = 20_000L
+        private val TTS_MODELS = listOf(
+            "gemini-3.1-flash-tts-preview",
+            "gemini-3.8-flash-tts",
+            "gemini-3.8-flash-lite-tts"
+        )
+        const val DEFAULT_VOICE = "Kore"
+        private const val TTS_TIMEOUT_MS = 22_000L
+        private val RATE_REGEX = Regex("rate=(\\d+)", RegexOption.IGNORE_CASE)
+
+        val VOICE_OPTIONS: List<ChittiVoiceOption> = listOf(
+            ChittiVoiceOption("Kore", "Kore", "Warm & friendly"),
+            ChittiVoiceOption("Aoede", "Aoede", "Expressive & natural"),
+            ChittiVoiceOption("Puck", "Puck", "Playful & witty"),
+            ChittiVoiceOption("Charon", "Charon", "Calm & deep"),
+            ChittiVoiceOption("Fenrir", "Fenrir", "Bold & lively")
+        )
     }
+
+    private data class SynthesizedAudio(
+        val bytes: ByteArray,
+        val mimeType: String
+    )
 
     @Volatile
     private var activeTrack: AudioTrack? = null
@@ -54,53 +76,62 @@ class GeminiAudioPlayer(private val context: Context) {
     private var focusRequest: AudioFocusRequest? = null
 
     @OptIn(PublicPreviewAPI::class)
-    private fun buildTtsModel(modelName: String, languageCode: String) =
+    private fun buildTtsModel(modelName: String, voiceName: String, languageCode: String) =
         Firebase.ai.generativeModel(
             modelName = modelName,
             generationConfig = generationConfig {
                 responseModalities = listOf(ResponseModality.AUDIO)
                 speechConfig = SpeechConfig(
-                    voice = Voice(DEFAULT_VOICE),
+                    voice = Voice(voiceName.ifBlank { DEFAULT_VOICE }),
                     languageCode = languageCode
                 )
             }
         )
 
-    private fun moodToStyle(mood: ChittiMood): String = when (mood) {
-        ChittiMood.HAPPY -> "cheerful, warm, friendly young companion"
-        ChittiMood.EXCITED -> "excited, bright, energetic and joyful"
-        ChittiMood.LAUGHING -> "playful, giggling and amused best friend"
-        ChittiMood.PLAYFUL -> "teasing, witty, playful and fun"
-        ChittiMood.CALM -> "gentle, soothing, calm and caring"
-        ChittiMood.SAD -> "soft, empathetic, comforting and gentle"
-        ChittiMood.SLEEPY -> "sleepy, cozy, soft and relaxed"
-        ChittiMood.SURPRISED -> "surprised, expressive and lively"
-        ChittiMood.ANGRY -> "mock-annoyed, playful dramatic friend"
-        ChittiMood.THINKING -> "curious, thoughtful and conversational"
-        ChittiMood.DANCING -> "upbeat, festive and enthusiastic"
-        ChittiMood.DRIVING -> "breezy, cool and confident"
-        ChittiMood.NEUTRAL -> "natural, warm and conversational"
+    private fun moodAndPersonalityToStyle(mood: ChittiMood, personalityId: String): String {
+        val basePersona = when (personalityId) {
+            "roaster" -> "witty young Indian best friend with a playful smile and warm banter"
+            "funny" -> "cheerful, animated Indian comedy buddy full of timing and warmth"
+            "chill" -> "relaxed, easy-going, authentic Indian friend having a casual chat"
+            "caring" -> "gentle, deeply caring, empathetic Indian friend speaking warmly"
+            else -> "warm, natural young Indian friend"
+        }
+        val moodTone = when (mood) {
+            ChittiMood.HAPPY -> "bright, genuinely happy, smiling voice"
+            ChittiMood.EXCITED -> "energetic, excited, lively cadence"
+            ChittiMood.LAUGHING -> "amused, light chuckle, teasing warmth"
+            ChittiMood.PLAYFUL -> "mischievous, cheeky, conversational banter"
+            ChittiMood.CALM -> "soft, unhurried, reassuring tone"
+            ChittiMood.SAD -> "soft, gentle, comforting empathy"
+            ChittiMood.SLEEPY -> "cozy, relaxed, drowsy late-night whispery warmth"
+            ChittiMood.SURPRISED -> "expressive, genuinely surprised, lively inflection"
+            ChittiMood.ANGRY -> "mock-dramatic playful annoyance, clearly joking"
+            ChittiMood.THINKING -> "curious, thoughtful pauses, natural wonder"
+            ChittiMood.DANCING -> "upbeat, joyful, festive rhythm"
+            ChittiMood.DRIVING -> "breezy, cool, confident rhythm"
+            ChittiMood.NEUTRAL -> "natural everyday conversational flow"
+        }
+        return "Speak like a real human ($basePersona) talking aloud in everyday Telugu and English — $moodTone. Use natural breaths, realistic pacing, soft pauses on commas and ellipses, and zero robotic announcer tone."
     }
 
-    /**
-     * Synthesizes [text] and plays it immediately. Returns `true` if audio played successfully,
-     * `false` if Gemini TTS failed so the caller can fall back to on-device Android TTS.
-     */
     suspend fun synthesizeAndPlay(
         text: String,
         mood: ChittiMood,
+        voiceName: String = DEFAULT_VOICE,
+        personalityId: String = "roaster",
         languageCode: String = "te-IN",
         onStart: () -> Unit,
         onLevel: (Float) -> Unit,
-        onComplete: () -> Unit
+        onComplete: () -> Unit,
+        onError: ((String) -> Unit)? = null
     ): Boolean {
-        val cleanText = text.replace("\n", " ").trim()
+        val cleanText = text.replace("\n", " ").replace(Regex("\\s+"), " ").trim()
         if (cleanText.isEmpty()) return false
         cancelled = false
 
-        val wavBytes = try {
+        val audio = try {
             withContext(Dispatchers.IO) {
-                fetchAudioBytes(cleanText, mood, languageCode)
+                fetchAudioBytes(cleanText, mood, voiceName, personalityId, languageCode, onError)
             }
         } catch (e: CancellationException) {
             throw e
@@ -109,12 +140,12 @@ class GeminiAudioPlayer(private val context: Context) {
             return false
         }
 
-        if (wavBytes == null || wavBytes.size <= 44 || cancelled) {
+        if (audio == null || audio.bytes.size <= 44 || cancelled) {
             return false
         }
 
         return withContext(Dispatchers.IO) {
-            playWavBytes(wavBytes, onStart, onLevel, onComplete)
+            playAudioBytes(audio.bytes, audio.mimeType, onStart, onLevel, onComplete)
         }
     }
 
@@ -122,21 +153,23 @@ class GeminiAudioPlayer(private val context: Context) {
     private suspend fun fetchAudioBytes(
         text: String,
         mood: ChittiMood,
-        languageCode: String
-    ): ByteArray? {
+        voiceName: String,
+        personalityId: String,
+        languageCode: String,
+        onError: ((String) -> Unit)?
+    ): SynthesizedAudio? {
         if (ensureFirebaseInitialized(context) == null) {
             Log.w(TAG, "FirebaseApp unavailable; skipping Gemini TTS")
             return null
         }
 
         val prompt = content {
-            text(text, speechMetadata = SpeechMetadata(style = moodToStyle(mood)))
+            text(text, speechMetadata = SpeechMetadata(style = moodAndPersonalityToStyle(mood, personalityId)))
         }
 
-        // Try fast flash-lite TTS first, fall back to full flash TTS if needed
-        for (modelName in listOf(PRIMARY_TTS_MODEL, FALLBACK_TTS_MODEL)) {
+        for (modelName in TTS_MODELS) {
             try {
-                val model = buildTtsModel(modelName, languageCode)
+                val model = buildTtsModel(modelName, voiceName, languageCode)
                 val response = withTimeout(TTS_TIMEOUT_MS) {
                     model.generateContent(prompt)
                 }
@@ -147,39 +180,49 @@ class GeminiAudioPlayer(private val context: Context) {
                     ?.firstOrNull { it is InlineDataPart } as? InlineDataPart
                 val bytes = part?.inlineData
                 if (bytes != null && bytes.size > 44) {
-                    Log.d(TAG, "Synthesized ${bytes.size} bytes using $modelName ($languageCode)")
-                    return bytes
+                    Log.d(TAG, "Synthesized ${bytes.size} bytes (${part.mimeType}) via $modelName / $voiceName")
+                    return SynthesizedAudio(bytes, part.mimeType)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w(TAG, "TTS model $modelName failed: ${e.message}")
+                val msg = e.message.orEmpty()
+                Log.w(TAG, "TTS model $modelName failed: $msg")
+                // Stop retrying immediately if App Check or Auth fails so we don't spam requests
+                if (msg.contains("App Check", ignoreCase = true) || msg.contains("403")) {
+                    onError?.invoke(msg)
+                    return null
+                }
             }
         }
         return null
     }
 
-    private fun playWavBytes(
-        wavBytes: ByteArray,
+    private fun playAudioBytes(
+        audioBytes: ByteArray,
+        mimeType: String,
         onStart: () -> Unit,
         onLevel: (Float) -> Unit,
         onComplete: () -> Unit
     ): Boolean {
-        val isRiff = wavBytes.size >= 44 &&
-            wavBytes[0] == 'R'.code.toByte() &&
-            wavBytes[1] == 'I'.code.toByte() &&
-            wavBytes[2] == 'F'.code.toByte() &&
-            wavBytes[3] == 'F'.code.toByte()
+        val isRiff = audioBytes.size >= 44 &&
+            audioBytes[0] == 'R'.code.toByte() &&
+            audioBytes[1] == 'I'.code.toByte() &&
+            audioBytes[2] == 'F'.code.toByte() &&
+            audioBytes[3] == 'F'.code.toByte()
+
+        val mimeRate = RATE_REGEX.find(mimeType)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            ?.takeIf { it in 8000..48000 }
 
         val sampleRate = if (isRiff) {
-            ByteBuffer.wrap(wavBytes, 24, 4).order(ByteOrder.LITTLE_ENDIAN).int
-                .takeIf { it in 8000..48000 } ?: 24000
+            ByteBuffer.wrap(audioBytes, 24, 4).order(ByteOrder.LITTLE_ENDIAN).int
+                .takeIf { it in 8000..48000 } ?: mimeRate ?: 24000
         } else {
-            24000
+            mimeRate ?: 24000
         }
 
-        val dataOffset = if (isRiff) findWavDataOffset(wavBytes) else 0
-        val pcmLength = wavBytes.size - dataOffset
+        val dataOffset = if (isRiff) findWavDataOffset(audioBytes) else 0
+        val pcmLength = audioBytes.size - dataOffset
         if (pcmLength <= 0) return false
 
         val attrs = AudioAttributes.Builder()
@@ -206,7 +249,7 @@ class GeminiAudioPlayer(private val context: Context) {
             track = AudioTrack.Builder()
                 .setAudioAttributes(attrs)
                 .setAudioFormat(format)
-                .setBufferSizeInBytes(maxOf(minBuf, 8192))
+                .setBufferSizeInBytes(maxOf(minBuf * 2, 16384))
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
 
@@ -221,23 +264,26 @@ class GeminiAudioPlayer(private val context: Context) {
 
             val chunkSize = 2048
             var offset = dataOffset
-            while (offset < wavBytes.size && !cancelled) {
-                val len = minOf(chunkSize, wavBytes.size - offset)
-                val written = track.write(wavBytes, offset, len)
+            while (offset < audioBytes.size && !cancelled) {
+                val len = minOf(chunkSize, audioBytes.size - offset)
+                val written = track.write(audioBytes, offset, len)
                 if (written < 0) break
 
-                // Compute live RMS level for mouth lip-sync animation
-                val rms = computePcm16Rms(wavBytes, offset, len)
+                val rms = computePcm16Rms(audioBytes, offset, len)
                 onLevel(rms)
                 offset += len
             }
 
-            // Wait briefly so the tail drains cleanly
+            // Drain tail audio smoothly so final syllable isn't clipped
             if (!cancelled) {
-                try {
-                    track.stop()
-                } catch (_: Exception) {
+                val totalFrames = pcmLength / 2
+                val drainStart = System.currentTimeMillis()
+                while (!cancelled && System.currentTimeMillis() - drainStart < 2_500L) {
+                    val head = runCatching { track.playbackHeadPosition }.getOrDefault(totalFrames)
+                    if (head >= totalFrames) break
+                    Thread.sleep(25L)
                 }
+                runCatching { track.stop() }
             }
             true
         } catch (e: Exception) {
@@ -321,7 +367,6 @@ class GeminiAudioPlayer(private val context: Context) {
         try {
             activeTrack?.pause()
             activeTrack?.flush()
-            activeTrack?.stop()
         } catch (_: Exception) {
         }
     }

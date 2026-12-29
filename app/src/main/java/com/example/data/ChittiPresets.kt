@@ -52,6 +52,22 @@ Example:
   and confirm the reminder warmly in your reply.
 - If the user tells you a lasting fact or preference (name, nickname, college, job, city, birthday, favourite food/movie, goals) -> add at the END (max 1 per reply):
   `#FACT <short fact in English>`
+- If the user asks you to control the phone or open an app/website/alarm/search -> add at the END:
+  `#ACTION open_app | <app name: youtube, whatsapp, instagram, chrome, maps, spotify, gmail, clock, calculator, calendar, telegram, zomato, swiggy, play store, gpay, phonepe, photos, camera, settings, phone>`
+  `#ACTION search_web | <query>`
+  `#ACTION search_youtube | <query>`
+  `#ACTION open_maps | <place>`
+  `#ACTION open_url | <https://...>`
+  `#ACTION dial | <phone number or empty>`
+  `#ACTION whatsapp | <phone number or empty> | <message>`
+  `#ACTION sms | <phone number or empty> | <message>`
+  `#ACTION set_alarm | <hour 0-23> | <minute 0-59> | <label>`
+  `#ACTION set_timer | <seconds> | <label>`
+  `#ACTION volume | <up|down|mute|max>`
+  `#ACTION open_settings | <wifi|bluetooth|sound|display|battery|apps|main>`
+  `#ACTION open_camera`
+  `#ACTION copy | <text to copy>`
+  Confirm the action cheerfully in your reply! If live Google Search results are available, use them accurately for current news, cricket scores, prices, weather, and facts.
 """
 
     val PERSONALITIES: List<ChittiPersonality> = listOf(
@@ -220,11 +236,12 @@ Uttarandhra (Srikakulam/Vizianagaram/Vizag) Telugu: cheerful and sing-song.
 
     val STARTER_PROMPTS: List<Pair<String, String>> = listOf(
         "నన్ను రోస్ట్ చెయ్!" to "Roast me!",
-        "ఈరోజు వెదర్ ఎలా ఉంది?" to "How's the weather today?",
-        "ఒక మంచి జోక్ చెప్పు" to "Tell me a funny joke",
-        "బోర్ కొడుతోంది రా" to "I'm feeling bored",
-        "10 నిమిషాల్లో నీళ్ళు తాగాలని రిమైండ్ చెయ్" to "Remind me to drink water in 10 min",
-        "నాకు జిమ్ కి వెళ్ళాలని ఉంది కానీ బద్దకం" to "Want to hit gym but feeling lazy"
+        "ఈరోజు లేటెస్ట్ న్యూస్ ఏంటి?" to "Latest news",
+        "ఈరోజు వెదర్ ఎలా ఉంది?" to "Weather today",
+        "YouTube ఓపెన్ చెయ్" to "Open YouTube",
+        "ఒక మంచి జోక్ చెప్పు" to "Tell me a joke",
+        "10 నిమిషాల్లో నీళ్ళు తాగాలని రిమైండ్ చెయ్" to "Water reminder",
+        "ఉదయం 7 గంటలకు అలారం పెట్టు" to "Set 7 AM alarm"
     )
 
     fun personalityById(id: String): ChittiPersonality =

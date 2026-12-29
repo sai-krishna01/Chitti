@@ -100,6 +100,8 @@ class ChittiVoiceManager(
     private var preferredRate = 1.0f
     private var preferredPitch = 1.08f
     private var preferredLangTag = "te-IN"
+    private var preferredVoiceName = GeminiAudioPlayer.DEFAULT_VOICE
+    private var preferredPersonalityId = "roaster"
     private var useCloudVoice = true
 
     init {
@@ -177,13 +179,17 @@ class ChittiVoiceManager(
         langTag: String,
         rate: Float,
         pitch: Float,
-        cloudVoiceEnabled: Boolean = true
+        cloudVoiceEnabled: Boolean = true,
+        voiceName: String = GeminiAudioPlayer.DEFAULT_VOICE,
+        personalityId: String = "roaster"
     ) {
         preferredLangTag = langTag
         preferredRate = rate.coerceIn(0.6f, 1.5f)
         preferredPitch = pitch.coerceIn(0.6f, 1.5f)
+        preferredVoiceName = voiceName.ifBlank { GeminiAudioPlayer.DEFAULT_VOICE }
+        preferredPersonalityId = personalityId
         useCloudVoice = cloudVoiceEnabled
-        _activeVoiceEngine.value = if (cloudVoiceEnabled) "Gemini Telugu AI Voice" else "Device TTS"
+        _activeVoiceEngine.value = if (cloudVoiceEnabled) "Gemini AI ($preferredVoiceName)" else "Device TTS"
         updateTeluguAvailability()
         if (ttsReady) {
             tts?.setSpeechRate(preferredRate)
@@ -218,12 +224,14 @@ class ChittiVoiceManager(
         if (useCloudVoice) {
             speakJob = scope.launch {
                 _isSynthesizing.value = true
-                _activeVoiceEngine.value = "Gemini Telugu AI Voice"
+                _activeVoiceEngine.value = "Gemini AI ($preferredVoiceName)"
                 val textForCloud = teClean.ifBlank { enClean }
                 val played = try {
                     geminiPlayer.synthesizeAndPlay(
                         text = textForCloud,
                         mood = mood,
+                        voiceName = preferredVoiceName,
+                        personalityId = preferredPersonalityId,
                         languageCode = "te-IN",
                         onStart = {
                             _isSynthesizing.value = false
