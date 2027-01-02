@@ -61,6 +61,7 @@ import com.example.data.WeatherSnapshot
 import com.example.data.local.ChittiSettings
 import com.example.ui.theme.NotoSansTeluguFontFamily
 import com.example.voice.GeminiAudioPlayer
+import com.example.voice.GeminiAudioPlayer
 
 @Composable
 fun StudioScreen(
@@ -397,6 +398,27 @@ fun StudioScreen(
                                 onCheckedChange = { checked -> onUpdateSettings { it.copy(useCloudVoice = checked) } },
                                 modifier = Modifier.testTag("cloud_voice_switch")
                             )
+                        }
+
+                        if (settings.useCloudVoice) {
+                            Text("Human AI Voice", style = MaterialTheme.typography.labelLarge)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                GeminiAudioPlayer.VOICE_OPTIONS.forEach { opt ->
+                                    FilterChip(
+                                        selected = settings.voiceName == opt.id,
+                                        onClick = { onUpdateSettings { it.copy(voiceName = opt.id) } },
+                                        label = {
+                                            Text("${opt.label} · ${opt.vibe}")
+                                        },
+                                        modifier = Modifier.testTag("voice_${opt.id.lowercase()}")
+                                    )
+                                }
+                            }
                         }
 
                         if (settings.useCloudVoice) {
